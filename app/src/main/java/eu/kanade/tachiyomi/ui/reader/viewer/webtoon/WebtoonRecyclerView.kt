@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Matrix
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -51,6 +52,18 @@ open class WebtoonRecyclerView @JvmOverloads constructor(
     var tapListener: ((MotionEvent) -> Unit)? = null
     var longTapListener: ((MotionEvent) -> Boolean)? = null
 
+    /**
+     * Scroll sensitivity as a percentage of finger movement (100 = default speed).
+     */
+    var scrollSensitivity = 100
+        set(value) {
+            field = value.coerceAtLeast(100)
+        }
+
+    private var sensitivityTracking = false
+    private var sensitivityAnchorY = 0f
+    private val sensitivityMatrix = Matrix()
+
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         halfWidth = MeasureSpec.getSize(widthSpec) / 2
         halfHeight = MeasureSpec.getSize(heightSpec) / 2
@@ -64,6 +77,47 @@ open class WebtoonRecyclerView @JvmOverloads constructor(
     override fun onTouchEvent(e: MotionEvent): Boolean {
         detector.onTouchEvent(e)
         return super.onTouchEvent(e)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val factor = scrollSensitivity / 100f
+        val action = ev.actionMasked
+        if (factor == 1f) {
+            sensitivityTracking = false
+            return super.dispatchTouchEvent(ev)
+        }
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                // Only scale a simple one-finger scroll. Leave pinch-zoom and zoomed-in panning untouched.
+                sensitivityTracking = ev.pointerCount == 1 &&
+                    currentScale == DEFAULT_RATE &&
+                    !isZooming &&
+                    scaleX == DEFAULT_RATE
+                sensitivityAnchorY = ev.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> sensitivityTracking = false
+        }
+
+        if (!sensitivityTracking || ev.pointerCount > 1) {
+            val handled = super.dispatchTouchEvent(ev)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                sensitivityTracking = false
+            }
+            return handled
+        }
+
+        val transformed = MotionEvent.obtain(ev)
+        try {
+            sensitivityMatrix.setScale(1f, factor, 0f, sensitivityAnchorY)
+            transformed.transform(sensitivityMatrix)
+            return super.dispatchTouchEvent(transformed)
+        } finally {
+            transformed.recycle()
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                sensitivityTracking = false
+            }
+        }
     }
 
     override fun onScrolled(dx: Int, dy: Int) {

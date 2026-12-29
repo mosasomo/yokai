@@ -234,6 +234,7 @@ class WebtoonPageHolder(
     private fun setError() {
         progressContainer.isVisible = false
         showErrorLayout(false)
+        page?.let { viewer.onPageSettled(it) }
     }
 
     /**
@@ -242,6 +243,7 @@ class WebtoonPageHolder(
     private fun onImageDecoded() {
         progressContainer.isVisible = false
         removeErrorLayout()
+        page?.let { viewer.onPageSettled(it) }
     }
 
     /**
@@ -250,6 +252,7 @@ class WebtoonPageHolder(
     private fun onImageDecodeError() {
         progressContainer.isVisible = false
         showErrorLayout(true)
+        page?.let { viewer.onPageSettled(it) }
     }
 
     /**

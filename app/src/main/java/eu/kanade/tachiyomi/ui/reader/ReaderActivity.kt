@@ -96,6 +96,7 @@ import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Error
 import eu.kanade.tachiyomi.ui.reader.ReaderViewModel.SetAsCoverResult.Success
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPosition
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.settings.OrientationType
 import eu.kanade.tachiyomi.ui.reader.settings.PageLayout
@@ -1072,9 +1073,16 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
     }
 
     private suspend fun loadChapter(chapter: ReaderChapter) {
+        (viewer as? WebtoonViewer)?.savePosition()
         val lastPage = viewModel.loadChapter(chapter) ?: return
         scope.launchUI {
-            moveToPageIndex(lastPage, false, chapterChange = true)
+            val webtoonViewer = viewer as? WebtoonViewer
+            val savedPosition = viewModel.getSavedPosition(chapter)
+            if (webtoonViewer != null && savedPosition != null && webtoonViewer.restorePosition(savedPosition)) {
+                isScrollingThroughPagesOrChapters = false
+            } else {
+                moveToPageIndex(lastPage, false, chapterChange = true)
+            }
         }
         refreshChapters()
     }
@@ -1265,6 +1273,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
 
         // Destroy previous viewer if there was one
         if (prevViewer != null) {
+            if (prevViewer is WebtoonViewer) prevViewer.savePosition()
             prevViewer.destroy()
             binding.viewerContainer.removeAllViews()
         }
@@ -1304,6 +1313,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
     }
 
     override fun onPause() {
+        (viewer as? WebtoonViewer)?.savePosition()
         viewModel.flushReadTimer()
         super.onPause()
     }
@@ -1471,6 +1481,7 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
         val viewer = viewer ?: return
         val currentChapter = viewModel.getCurrentChapter() ?: return
         val page = currentChapter.pages?.getOrNull(index) ?: return
+        (viewer as? WebtoonViewer)?.cancelPendingRestore()
         viewer.moveToPage(page, animated)
         if (chapterChange) {
             isScrollingThroughPagesOrChapters = false
@@ -1488,6 +1499,11 @@ class ReaderActivity : BaseActivity<ReaderActivityBinding>() {
     @SuppressLint("SetTextI18n")
     fun onPageSelected(page: ReaderPage, hasExtraPage: Boolean) {
         viewModel.onPageSelected(page, hasExtraPage)
+        if (viewer is PagerViewer) {
+            page.chapter.chapter.id?.let { chapterId ->
+                viewModel.saveReaderPosition(ReaderPosition(chapterId, page.index, 0f))
+            }
+        }
         val pages = page.chapter.pages ?: return
 
         val currentPage = if (hasExtraPage) {

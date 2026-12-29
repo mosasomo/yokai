@@ -59,6 +59,10 @@ class ReaderPagedView @JvmOverloads constructor(context: Context, attrs: Attribu
                 preferences.webtoonSidePadding(),
                 R.array.webtoon_side_padding_values,
             )
+            webtoonScrollSensitivity.bindToIntPreference(
+                readerPreferences.scrollSensitivity(),
+                R.array.scroll_sensitivity_values,
+            )
             webtoonEnableZoomOut.bindToPreference(preferences.webtoonEnableZoomOut())
             webtoonEnableDoubleTapZoom.bindToPreference(readerPreferences.webtoonDoubleTapZoomEnabled())
             webtoonNav.bindToPreference(preferences.navigationModeWebtoon())
@@ -93,6 +97,7 @@ class ReaderPagedView @JvmOverloads constructor(context: Context, attrs: Attribu
         listOf(
             binding.cropBordersWebtoon,
             binding.webtoonSidePadding,
+            binding.webtoonScrollSensitivity,
             binding.webtoonEnableZoomOut,
             binding.webtoonEnableDoubleTapZoom,
             binding.webtoonNav,

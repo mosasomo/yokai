@@ -2,6 +2,7 @@ package yokai.domain.ui.settings
 
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.tachiyomi.BuildConfig
+import eu.kanade.tachiyomi.core.preference.Preference
 import eu.kanade.tachiyomi.core.preference.PreferenceStore
 import eu.kanade.tachiyomi.core.preference.getEnum
 import eu.kanade.tachiyomi.data.preference.PreferenceKeys
@@ -46,6 +47,11 @@ class ReaderPreferences(private val preferenceStore: PreferenceStore) {
     }
 
     fun webtoonDoubleTapZoomEnabled() = preferenceStore.getBoolean("pref_enable_double_tap_zoom_webtoon", true)
+
+    fun scrollSensitivity() = preferenceStore.getInt("pref_reader_scroll_sensitivity", 100)
+
+    fun readerPosition(chapterId: Long) =
+        preferenceStore.getString(Preference.appStateKey("reader_position_$chapterId"), "")
 
     fun debugMode() = preferenceStore.getBoolean("pref_enable_reader_debug_mode", BuildConfig.DEBUG)
 }

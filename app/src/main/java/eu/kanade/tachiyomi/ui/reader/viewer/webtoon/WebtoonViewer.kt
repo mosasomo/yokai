@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewTreeObserver
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
@@ -16,11 +17,14 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.model.ChapterTransition
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPosition
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.viewer.BaseViewer
 import eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import uy.kohesive.injekt.injectLazy
@@ -69,6 +73,27 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
      */
     val config = WebtoonConfig(scope)
 
+    /**
+     * Position waiting to be restored. While this is set, scroll positions are not persisted.
+     */
+    private var pendingRestore: PendingRestore? = null
+
+    /**
+     * Pages whose image has finished loading (or failed), used to know when a restored position is
+     * stable and item heights no longer change.
+     */
+    private val settledPages = mutableSetOf<Pair<Long?, Int>>()
+
+    private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+        if (pendingRestore != null) applyPendingRestore()
+    }
+
+    private data class PendingRestore(
+        val position: ReaderPosition,
+        var targetSettled: Boolean = false,
+        var positioned: Boolean = false,
+    )
+
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) recycler.setItemViewCacheSize(RECYCLER_VIEW_CACHE_SIZE)
         recycler.isVisible = false // Don't let the recycler layout yet
@@ -76,8 +101,19 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
         recycler.itemAnimator = null
         recycler.layoutManager = layoutManager
         recycler.adapter = adapter
+        recycler.scrollSensitivity = config.scrollSensitivity
+        recycler.viewTreeObserver.addOnGlobalLayoutListener(globalLayoutListener)
         recycler.addOnScrollListener(
             object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                    when (newState) {
+                        RecyclerView.SCROLL_STATE_DRAGGING,
+                        RecyclerView.SCROLL_STATE_SETTLING,
+                        -> pendingRestore = null
+                        RecyclerView.SCROLL_STATE_IDLE -> savePosition()
+                    }
+                }
+
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                     onScrolled()
 
@@ -143,6 +179,10 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
             frame.doubleTapZoom = it
         }
 
+        config.scrollSensitivityChangedListener = {
+            recycler.scrollSensitivity = it
+        }
+
         config.navigationModeChangedListener = {
             val showOnStart = config.navigationOverlayForNewUser
             activity.binding.navigationOverlay.setNavigation(config.navigator, showOnStart)
@@ -185,6 +225,8 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
      */
     override fun destroy() {
         super.destroy()
+        pendingRestore = null
+        recycler.viewTreeObserver.removeOnGlobalLayoutListener(globalLayoutListener)
         scope.cancel()
     }
 
@@ -234,8 +276,28 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
         if (recycler.isGone) {
             Logger.d { "Recycler first layout" }
             val pages = chapters.currChapter.pages ?: return
-            moveToPage(pages[min(chapters.currChapter.requestedPage, pages.lastIndex)])
             recycler.isVisible = true
+            val savedPosition = activity.viewModel.getSavedPosition(chapters.currChapter)
+            if (savedPosition != null && restorePosition(savedPosition)) {
+                Logger.d { "Restoring position $savedPosition" }
+            } else {
+                moveToPage(pages[min(chapters.currChapter.requestedPage, pages.lastIndex)])
+            }
+            return
+        }
+
+        pendingRestore?.let { pending ->
+            if (findAdapterPosition(pending.position) != -1) {
+                scrollPendingRestoreIntoView()
+            } else if (adapter.currentChapter?.chapter?.id == pending.position.chapterId) {
+                // The chapter is loaded but the saved page no longer exists, so use the normal
+                // requested page instead.
+                pendingRestore = null
+                val pages = chapters.currChapter.pages
+                if (!pages.isNullOrEmpty()) {
+                    moveToPage(pages[min(chapters.currChapter.requestedPage, pages.lastIndex)])
+                }
+            }
         }
     }
 
@@ -244,6 +306,7 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
      */
     override fun moveToPage(page: ReaderPage, animated: Boolean) {
         Logger.d { "moveToPage" }
+        pendingRestore = null
         val position = adapter.items.indexOf(page)
         if (position != -1) {
             recycler.scrollToPosition(position)
@@ -253,6 +316,148 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
         } else {
             Logger.d { "Page $page not found in adapter" }
         }
+    }
+
+    fun cancelPendingRestore() {
+        pendingRestore = null
+    }
+
+    /**
+     * Called by page holders when a page image is ready or failed to load.
+     */
+    fun onPageSettled(page: ReaderPage) {
+        settledPages.add(pageKey(page))
+        val pending = pendingRestore ?: return
+        if (isSamePage(pending.position, page)) {
+            pending.targetSettled = true
+            // The next layout pass applies the final height. This is a safety net in case the item
+            // height did not change and no layout pass is triggered.
+            recycler.postDelayed(
+                {
+                    if (pendingRestore === pending) applyPendingRestore()
+                },
+                RESTORE_SETTLE_FALLBACK_DELAY,
+            )
+        }
+    }
+
+    /**
+     * Saves the current scroll position without waiting for a scroll to settle.
+     */
+    fun savePosition() {
+        if (pendingRestore != null) return
+        val position = currentPosition() ?: return
+        activity.viewModel.saveReaderPosition(position)
+    }
+
+    /**
+     * Restores the exact reading position described by [position]. Returns false if the position
+     * does not apply to the pages currently displayed.
+     */
+    fun restorePosition(position: ReaderPosition): Boolean {
+        if (position.pageIndex < 0 || !position.fraction.isFinite()) return false
+        if (adapter.currentChapter?.chapter?.id == position.chapterId && findAdapterPosition(position) == -1) {
+            return false
+        }
+        pendingRestore = PendingRestore(
+            position = position,
+            targetSettled = settledPages.contains(position.chapterId to position.pageIndex),
+        )
+        scrollPendingRestoreIntoView()
+        return true
+    }
+
+    private fun findAdapterPosition(position: ReaderPosition): Int {
+        return adapter.items.indexOfFirst { it is ReaderPage && isSamePage(position, it) }
+    }
+
+    private fun isSamePage(position: ReaderPosition, page: ReaderPage): Boolean {
+        return page.chapter.chapter.id == position.chapterId && page.index == position.pageIndex
+    }
+
+    private fun pageKey(page: ReaderPage): Pair<Long?, Int> {
+        return page.chapter.chapter.id to page.index
+    }
+
+    private fun scrollPendingRestoreIntoView() {
+        val pending = pendingRestore ?: return
+        val adapterPosition = findAdapterPosition(pending.position)
+        if (adapterPosition == -1) return
+        if (!pending.positioned) {
+            pending.positioned = true
+            recycler.scrollToPosition(adapterPosition)
+            // The layout pass triggers the global layout listener which applies the exact offset.
+        } else {
+            recycler.post { applyPendingRestore() }
+        }
+    }
+
+    private fun applyPendingRestore() {
+        val pending = pendingRestore ?: return
+        if (!pending.positioned) return
+        val adapterPosition = findAdapterPosition(pending.position)
+        if (adapterPosition == -1) return
+        val view = layoutManager.findViewByPosition(adapterPosition) ?: return
+        val height = view.height
+        if (height <= 0) return
+
+        val currentTop = (view.top - recycler.paddingTop).toFloat()
+        val desiredTop = -pending.position.fraction * height
+        val delta = currentTop - desiredTop
+        if (abs(delta) >= 0.5f) {
+            recycler.scrollBy(0, delta.roundToInt())
+        }
+
+        if (pending.targetSettled && arePagesAtOrAboveSettled(adapterPosition)) {
+            pendingRestore = null
+            onScrolled()
+        }
+    }
+
+    private fun arePagesAtOrAboveSettled(anchorAdapterPosition: Int): Boolean {
+        for (i in 0 until recycler.childCount) {
+            val child = recycler.getChildAt(i)
+            val position = recycler.getChildAdapterPosition(child)
+            if (position == RecyclerView.NO_POSITION || position > anchorAdapterPosition) continue
+            val page = adapter.items.getOrNull(position) as? ReaderPage ?: continue
+            if (pageKey(page) !in settledPages) return false
+        }
+        return true
+    }
+
+    private fun currentPosition(): ReaderPosition? {
+        val currentChapter = adapter.currentChapter ?: return null
+        val chapterId = currentChapter.chapter.id ?: return null
+        if (currentChapter.pages.isNullOrEmpty()) return null
+
+        var anchorView: View? = null
+        var anchorPage: ReaderPage? = null
+        var belowView: View? = null
+        var belowPage: ReaderPage? = null
+
+        for (i in 0 until recycler.childCount) {
+            val child = recycler.getChildAt(i)
+            val adapterPosition = recycler.getChildAdapterPosition(child)
+            if (adapterPosition == RecyclerView.NO_POSITION) continue
+            val page = adapter.items.getOrNull(adapterPosition) as? ReaderPage ?: continue
+            if (page.chapter.chapter.id != chapterId) continue
+            if (child.top - recycler.paddingTop <= 0) {
+                if (anchorView == null || child.top > anchorView.top) {
+                    anchorView = child
+                    anchorPage = page
+                }
+            } else if (belowView == null || child.top < belowView.top) {
+                belowView = child
+                belowPage = page
+            }
+        }
+
+        val view = anchorView ?: belowView ?: return null
+        val page = anchorPage ?: belowPage ?: return null
+        if (view.height <= 0) return null
+        val fraction = -(view.top - recycler.paddingTop).toFloat() / view.height
+        if (!fraction.isFinite()) return null
+        return ReaderPosition(chapterId, page.index, fraction)
     }
 
     fun onScrolled(pos: Int? = null) {
@@ -342,3 +547,4 @@ class WebtoonViewer(val activity: ReaderActivity, val hasMargins: Boolean = fals
 }
 
 private const val RECYCLER_VIEW_CACHE_SIZE = 4
+private const val RESTORE_SETTLE_FALLBACK_DELAY = 100L

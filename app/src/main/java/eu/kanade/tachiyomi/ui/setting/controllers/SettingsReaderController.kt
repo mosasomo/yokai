@@ -364,6 +364,21 @@ class SettingsReaderController : SettingsLegacyController() {
             }
 
             intListPreference(activity) {
+                bindTo(readerPreferences.scrollSensitivity())
+                titleRes = MR.strings.pref_scroll_sensitivity
+                entriesRes = arrayOf(
+                    MR.strings.scroll_sensitivity_100,
+                    MR.strings.scroll_sensitivity_125,
+                    MR.strings.scroll_sensitivity_150,
+                    MR.strings.scroll_sensitivity_175,
+                    MR.strings.scroll_sensitivity_200,
+                    MR.strings.scroll_sensitivity_250,
+                    MR.strings.scroll_sensitivity_300,
+                )
+                entryValues = listOf(100, 125, 150, 175, 200, 250, 300)
+            }
+
+            intListPreference(activity) {
                 key = Keys.webtoonPageLayout
                 title = context.getString(MR.strings.page_layout)
                 dialogTitleRes = MR.strings.page_layout

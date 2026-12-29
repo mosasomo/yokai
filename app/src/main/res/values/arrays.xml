@@ -70,6 +70,26 @@
         <item>25</item>
     </string-array>
 
+    <string-array name="scroll_sensitivity">
+        <item>@string/scroll_sensitivity_100</item>
+        <item>@string/scroll_sensitivity_125</item>
+        <item>@string/scroll_sensitivity_150</item>
+        <item>@string/scroll_sensitivity_175</item>
+        <item>@string/scroll_sensitivity_200</item>
+        <item>@string/scroll_sensitivity_250</item>
+        <item>@string/scroll_sensitivity_300</item>
+    </string-array>
+
+    <string-array name="scroll_sensitivity_values">
+        <item>100</item>
+        <item>125</item>
+        <item>150</item>
+        <item>175</item>
+        <item>200</item>
+        <item>250</item>
+        <item>300</item>
+    </string-array>
+
     <string-array name="zoom_start">
         <item>@string/automatic</item>
         <item>@string/left</item>

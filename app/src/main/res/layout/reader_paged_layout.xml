@@ -137,6 +137,14 @@
             app:title="@string/pref_long_strip_side_padding"
             android:entries="@array/webtoon_side_padding" />
 
+        <eu.kanade.tachiyomi.widget.MaterialSpinnerView
+            android:id="@+id/webtoon_scroll_sensitivity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            app:title="@string/pref_scroll_sensitivity"
+            android:entries="@array/scroll_sensitivity" />
+
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/crop_borders_webtoon"
             android:layout_width="match_parent"

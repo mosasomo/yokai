@@ -37,6 +37,7 @@ import eu.kanade.tachiyomi.ui.reader.loader.DownloadPageLoader
 import eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoader
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.ui.reader.model.ReaderPosition
 import eu.kanade.tachiyomi.ui.reader.model.ViewerChapters
 import eu.kanade.tachiyomi.ui.reader.settings.OrientationType
 import eu.kanade.tachiyomi.ui.reader.settings.ReadingModeType
@@ -87,6 +88,7 @@ import yokai.domain.manga.interactor.UpdateManga
 import yokai.domain.manga.models.MangaUpdate
 import yokai.domain.storage.StorageManager
 import yokai.domain.track.interactor.GetTrack
+import yokai.domain.ui.settings.ReaderPreferences
 import yokai.i18n.MR
 import yokai.util.lang.getString
 
@@ -103,6 +105,7 @@ class ReaderViewModel(
     private val storageManager: StorageManager = Injekt.get(),
     private val downloadPreferences: DownloadPreferences = Injekt.get(),
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
+    private val readerPreferences: ReaderPreferences = Injekt.get(),
 ) : ViewModel() {
     private val getCategories: GetCategories by injectLazy()
     private val getChapter: GetChapter by injectLazy()
@@ -444,6 +447,7 @@ class ReaderViewModel(
 
     fun toggleRead(chapter: Chapter) {
         chapter.read = !chapter.read
+        chapter.id?.let { readerPreferences.readerPosition(it).delete() }
         val lastPageToSave = if (chapter.read) chapter.last_page_read.toLong() else 0L
         viewModelScope.launchNonCancellableIO {
             updateChapter.await(
@@ -535,6 +539,25 @@ class ReaderViewModel(
         if (inDownloadRange) {
             downloadNextChapters()
         }
+    }
+
+    /**
+     * Returns the exact reading position saved for this [chapter], if it is still in progress.
+     */
+    fun getSavedPosition(chapter: ReaderChapter): ReaderPosition? {
+        if (chapter.chapter.read) return null
+        val chapterId = chapter.chapter.id ?: return null
+        val position = ReaderPosition.parse(readerPreferences.readerPosition(chapterId).get()) ?: return null
+        return position.takeIf { it.chapterId == chapterId }
+    }
+
+    /**
+     * Persists the exact reading position so the reader can return to it later.
+     */
+    fun saveReaderPosition(position: ReaderPosition) {
+        val shouldTrack = !preferences.incognitoMode().get() || hasTrackers
+        if (!shouldTrack) return
+        readerPreferences.readerPosition(position.chapterId).set(position.serialize())
     }
 
     private fun downloadNextChapters() {
@@ -653,6 +676,7 @@ class ReaderViewModel(
 
     private suspend fun onChapterReadComplete(readerChapter: ReaderChapter) {
         readerChapter.chapter.read = true
+        readerChapter.chapter.id?.let { readerPreferences.readerPosition(it).delete() }
         updateTrackChapterAfterReading(readerChapter)
         deleteChapterIfNeeded(readerChapter)
 

@@ -484,6 +484,14 @@
     <string name="if_disabled_transition_will_skip">If disabled, the transition page will be
         skipped if the next chapter is loaded</string>
     <string name="pref_long_strip_side_padding">Side padding</string>
+    <string name="pref_scroll_sensitivity">Scroll sensitivity</string>
+    <string name="scroll_sensitivity_100">100% (Default)</string>
+    <string name="scroll_sensitivity_125">125%</string>
+    <string name="scroll_sensitivity_150">150%</string>
+    <string name="scroll_sensitivity_175">175%</string>
+    <string name="scroll_sensitivity_200">200%</string>
+    <string name="scroll_sensitivity_250">250%</string>
+    <string name="scroll_sensitivity_300">300%</string>
     <string name="long_strip_side_padding_0">None</string>
     <string name="long_strip_side_padding_5">5%</string>
     <string name="long_strip_side_padding_10">10%</string>

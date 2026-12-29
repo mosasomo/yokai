@@ -46,6 +46,11 @@ class WebtoonConfig(
 
     var doubleTapZoomChangedListener: ((Boolean) -> Unit)? = null
 
+    var scrollSensitivity = 100
+        private set
+
+    var scrollSensitivityChangedListener: ((Int) -> Unit)? = null
+
     var splitPages = preferences.webtoonPageLayout().get() == PageLayout.SPLIT_PAGES.webtoonValue
 
     var invertDoublePages = false
@@ -88,6 +93,9 @@ class WebtoonConfig(
 
         readerPreferences.webtoonDoubleTapZoomEnabled()
             .register({ doubleTapZoom = it }, { doubleTapZoomChangedListener?.invoke(it) })
+
+        readerPreferences.scrollSensitivity()
+            .register({ scrollSensitivity = it }, { scrollSensitivityChangedListener?.invoke(it) })
 
         preferences.webtoonPageLayout()
             .register(
